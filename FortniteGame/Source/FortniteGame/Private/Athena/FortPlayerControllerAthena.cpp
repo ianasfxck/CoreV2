@@ -236,6 +236,52 @@ const UFortHero* AFortPlayerControllerAthena::SetupHero()
     return Hero;
 }
 
+void AFortPlayerControllerAthena::ScottRunDropScripts()
+{
+#if WITH_SERVER_CODE
+    // A pawn possessed from the aircraft phase on is the player's drop (the jump's ServerRestartPlayer or the forced
+    // drop at the end of the route); the warmup island's pawns come before it and get nothing.
+    UWorld* World = Role == ROLE_Authority ? GetWorld() : nullptr;
+    AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    AFortGameModeAthena* GameMode = GameState ? AFortGameModeAthena::GetCurrent(this) : nullptr;
+    if (!GameMode || GameState->GamePhase < EAthenaGamePhase::GetAircraft() || !AFortGameMode::HasCurrentPlaylistName())
+    {
+        return;
+    }
+    const FName PlaylistName = GameMode->CurrentPlaylistName;
+    if (PlaylistName.IsNone())
+    {
+        return;
+    }
+    const FString Playlist = PlaylistName.ToString();
+
+    // Once a match for each player: a later pawn of theirs (a reboot, a respawn) gets no second kit.
+    static TWeakObjectPtr<AFortGameModeAthena> Match;
+    static TArray<TWeakObjectPtr<AFortPlayerControllerAthena>> Given;
+    const bool bFirstOfMatch = Match.Get() != GameMode;
+    if (bFirstOfMatch)
+    {
+        Match = TWeakObjectPtr<AFortGameModeAthena>(GameMode);
+        Given.Empty();
+    }
+    for (int32_t Index = 0; Index < Given.Num(); ++Index)
+    {
+        if (Given[Index].Get() == this)
+        {
+            return;
+        }
+    }
+    Given.Add(TWeakObjectPtr<AFortPlayerControllerAthena>(this));
+
+    // RunServerCheat runs the command without asking the backend who may cheat: these are the server's own.
+    if (bFirstOfMatch)
+    {
+        RunServerCheat(FString::Printf(TEXT("cheatscript Match_%s"), *Playlist));
+    }
+    RunServerCheat(FString::Printf(TEXT("cheatscript Drop_%s"), *Playlist));
+#endif
+}
+
 void AFortPlayerControllerAthena::SetupBackpackSize()
 {
     // The HUD's backpack showed "0 | 0" instead of "0 | 5" (#77). AthenaPickupManager's RefreshCounts shows

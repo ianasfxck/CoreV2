@@ -302,6 +302,11 @@ public:
     const UFortHero* GetOrInitializeHero();
     const UFortHero* SetupHero();
     void SetupBackpackSize();
+    // Project Scott (Late Game): runs the game ini's cheat scripts for the match's playlist as this player leaves the
+    // aircraft: [CheatScript.Match_<PlaylistName>] once a match (its first player out) and
+    // [CheatScript.Drop_<PlaylistName>] once a match for each player (the starting kit). The backend's Game hotfix
+    // holds the sections; a playlist without them gets nothing. Called from AFortPlayerController::Possess.
+    void ScottRunDropScripts();
     void GiveLoadoutPickaxe();
     // The guided tutorial's pickaxe (10.20 to 11.11), given at login, ahead of the StartingItems. Core's name (21.40
     // names none).
