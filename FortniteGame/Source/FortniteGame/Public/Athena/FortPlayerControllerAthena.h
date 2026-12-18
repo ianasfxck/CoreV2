@@ -307,6 +307,10 @@ public:
     // [CheatScript.Drop_<PlaylistName>] once a match for each player (the starting kit). The backend's Game hotfix
     // holds the sections; a playlist without them gets nothing. Called from AFortPlayerController::Possess.
     void ScottRunDropScripts();
+    // Project Scott (Late Game): a moment after this player's drop, on a playlist the game ini gives a starting storm
+    // phase ([Scott.LateGame.<PlaylistName>] Phase, Spread): the first call of a match brings the storm to that phase,
+    // and each call puts its player in the sky over that phase's circle. A timer's, set by ScottRunDropScripts.
+    void ScottLateGameDrop(int32_t Attempt);
     void GiveLoadoutPickaxe();
     // The guided tutorial's pickaxe (10.20 to 11.11), given at login, ahead of the StartingItems. Core's name (21.40
     // names none).

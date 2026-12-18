@@ -6,6 +6,7 @@
 #include "AthenaPlayerMatchReport.h"
 #include "Athena/FortGameModeAthena.h"
 #include "Athena/FortGameStateAthena.h"
+#include "Athena/FortSafeZoneIndicator.h"
 #include "Athena/FortPlayerPawnAthena.h"
 #include "Athena/FortPlayerStateAthena.h"
 #include "Athena/FortPlayerControllerAthenaXPComponent.h"
@@ -236,6 +237,91 @@ const UFortHero* AFortPlayerControllerAthena::SetupHero()
     return Hero;
 }
 
+// Project Scott (Late Game): the match's settings, read from the game ini at its first drop (file scope: the
+// controllers share them, and the game mode has no member for them).
+static int32_t ScottLateGamePhase = 0;
+static float ScottLateGameSpread = 0.0f;
+static bool bScottLateGameStormSet = false;
+// How long after the drop the player is moved, and how often a storm circle that isn't there yet is waited for.
+static constexpr float ScottLateGameDelay = 1.0f;
+static constexpr int32_t ScottLateGameAttempts = 5;
+
+// The first value of a key of the game ini (the backend's Game hotfix), as a number; 0 without one.
+static int32_t ScottGameIniNumber(const FString& Section, const wchar_t* Key)
+{
+    if (!Natives::FConfigCacheIni_GetArray || !Natives::GConfig || !*Natives::GConfig || !Natives::GGameIni)
+    {
+        return 0;
+    }
+    TArray<FString> Entries;
+    Natives::FConfigCacheIni_GetArray(*Natives::GConfig, *Section, Key, Entries, *Natives::GGameIni);
+    return Entries.Num() > 0 ? FCString::Atoi(*Entries[0]) : 0;
+}
+
+void AFortPlayerControllerAthena::ScottLateGameDrop(int32_t Attempt)
+{
+#if WITH_SERVER_CODE
+    UWorld* World = Role == ROLE_Authority ? GetWorld() : nullptr;
+    AFortGameStateAthena* GameState = World ? Cast<AFortGameStateAthena>(reinterpret_cast<UObject*>(World->GetGameState())) : nullptr;
+    AFortGameModeAthena* GameMode = GameState ? AFortGameModeAthena::GetCurrent(this) : nullptr;
+    if (!GameMode || ScottLateGamePhase <= 0)
+    {
+        return;
+    }
+    const float Now = World->GetTimeSeconds();
+    AFortSafeZoneIndicator* Indicator = static_cast<AFortSafeZoneIndicator*>(GameMode->SafeZoneIndicator);
+    TArray<FVector>& Locations = GameMode->SafeZoneLocations;
+
+    if (!bScottLateGameStormSet)
+    {
+        if (!Indicator && Attempt < ScottLateGameAttempts)
+        {
+            // No circle yet: the storm was asked for at the first drop (ScottRunDropScripts), so look again shortly.
+            UE_LOG(LogFort, Log, TEXT("Scott late game: no storm circle yet for %s (attempt %d), phase %d, %d locations"), *GetName(), Attempt,
+                static_cast<int32_t>(GameMode->SafeZonePhase), Locations.Num());
+            FTimerHandle RetryHandle;
+            World->GetTimerManager().SetTimer(RetryHandle, FTimerDelegate::CreateUObject(this, &AFortPlayerControllerAthena::ScottLateGameDrop, Attempt + 1), ScottLateGameDelay, false);
+            return;
+        }
+        bScottLateGameStormSet = true;
+        // The game's own storm does the rest: its next phase is the one after SafeZonePhase, and a circle whose shrink
+        // has finished starts it. Every circle's centre was picked when the storm started (SafeZoneLocations).
+        const int32_t PhaseBefore = static_cast<int32_t>(GameMode->SafeZonePhase);
+        if (PhaseBefore < ScottLateGamePhase - 1)
+        {
+            GameMode->SafeZonePhase = ScottLateGamePhase - 1;
+        }
+        if (Indicator && AFortSafeZoneIndicator::HasShrinkTimes())
+        {
+            Indicator->SafeZoneStartShrinkTime = Now;
+            Indicator->SafeZoneFinishShrinkTime = Now;
+        }
+        ConsoleCommand(FString(TEXT("skipshrinksafezone")), false);
+        UE_LOG(LogFort, Log, TEXT("Scott late game: storm asked to go to phase %d (it was %d, now %d) at %.1f; circle %s, radius %.0f, next radius %.0f, %d locations, game phase %d"),
+            ScottLateGamePhase, PhaseBefore, static_cast<int32_t>(GameMode->SafeZonePhase), Now, *GetNameSafe(Indicator), Indicator ? static_cast<float>(Indicator->Radius) : 0.0f,
+            Indicator ? static_cast<float>(Indicator->NextRadius) : 0.0f, Locations.Num(), static_cast<int32_t>(static_cast<uint8_t>(GameState->GamePhase)));
+    }
+
+    // Over the circle the storm is going to, at the height the player is at, somewhere within Spread of its centre.
+    APawn* Pawn = GetPawn();
+    const int32_t Index = FMath::Min(ScottLateGamePhase, Locations.Num() - 1);
+    if (!Pawn || Index < 0)
+    {
+        UE_LOG(LogFort, Log, TEXT("Scott late game: %s not moved (pawn %s, %d locations)"), *GetName(), *GetNameSafe(Pawn), Locations.Num());
+        return;
+    }
+    constexpr float Pi = 3.1415926535897932f;
+    const FVector At = Pawn->GetTransform().GetLocation();
+    const float Angle = 2.0f * Pi * FMath::FRand();
+    const float Distance = ScottLateGameSpread * FMath::FRand();
+    const FVector To(Locations[Index].X + FMath::Cos(Angle) * Distance, Locations[Index].Y + FMath::Sin(Angle) * Distance, At.Z);
+    const bool bMoved = Pawn->TeleportTo(To, Pawn->GetActorRotation());
+    UE_LOG(LogFort, Log, TEXT("Scott late game: %s %s from (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f), over circle %d of %d; storm phase %d, radius %.0f, next radius %.0f"), *GetName(),
+        bMoved ? TEXT("moved") : TEXT("could not be moved"), At.X, At.Y, At.Z, To.X, To.Y, To.Z, Index, Locations.Num(), static_cast<int32_t>(GameMode->SafeZonePhase),
+        Indicator ? static_cast<float>(Indicator->Radius) : 0.0f, Indicator ? static_cast<float>(Indicator->NextRadius) : 0.0f);
+#endif
+}
+
 void AFortPlayerControllerAthena::ScottRunDropScripts()
 {
 #if WITH_SERVER_CODE
@@ -279,6 +365,31 @@ void AFortPlayerControllerAthena::ScottRunDropScripts()
         RunServerCheat(FString::Printf(TEXT("cheatscript Match_%s"), *Playlist));
     }
     RunServerCheat(FString::Printf(TEXT("cheatscript Drop_%s"), *Playlist));
+
+    // Late Game: the playlist's starting storm phase, if the game ini gives it one. The storm is asked to start at the
+    // match's first drop (its time, and the game mode's own StartSafeZone), and each player is moved a moment later.
+    if (bFirstOfMatch)
+    {
+        const FString Section = FString::Printf(TEXT("Scott.LateGame.%s"), *Playlist);
+        ScottLateGamePhase = ScottGameIniNumber(Section, L"Phase");
+        ScottLateGameSpread = static_cast<float>(FMath::Max(ScottGameIniNumber(Section, L"Spread"), 0));
+        bScottLateGameStormSet = false;
+        UE_LOG(LogFort, Log, TEXT("Scott late game: [%s] gives phase %d, spread %.0f"), *Section, ScottLateGamePhase, ScottLateGameSpread);
+        if (ScottLateGamePhase > 0)
+        {
+            const float Now = World->GetTimeSeconds();
+            if (AFortGameStateAthena::HasSafeZonesStartTime() && static_cast<float>(GameState->SafeZonesStartTime) > Now)
+            {
+                GameState->SafeZonesStartTime = Now;
+            }
+            ConsoleCommand(FString(TEXT("startsafezone")), false);
+        }
+    }
+    if (ScottLateGamePhase > 0)
+    {
+        FTimerHandle DropHandle;
+        World->GetTimerManager().SetTimer(DropHandle, FTimerDelegate::CreateUObject(this, &AFortPlayerControllerAthena::ScottLateGameDrop, static_cast<int32_t>(0)), ScottLateGameDelay, false);
+    }
 #endif
 }
 
