@@ -917,6 +917,13 @@ void AFortPlayerController::Possess(APawn* InPawn)
         }
     }
 
+    // Project Scott (Late Game): the playlist's drop scripts for a player leaving the aircraft
+    // (AFortPlayerControllerAthena::ScottRunDropScripts: nothing before the aircraft phase, nothing a second time).
+    if (AthenaController)
+    {
+        AthenaController->ScottRunDropScripts();
+    }
+
     // OnPlayerPawnPossessed (#553): 7.30, 7.40 and 8.00 have no broadcast of it left; AFortPlayerController's OnPossess is
     // only a jump to APlayerController's (8.00 0x145E0A0 -> 0x2B74330, 7.40 0x141E4C0 -> 0x2B0BC90). Its listeners: the
     // minigame's OnPlayerPawnPossessed (8.00 0x1229230, the new pawn's OnDied for the game's player data) and
